@@ -112,7 +112,17 @@ def set_backward_method(backward_method: int):
 
 def _ensure_ascend_triton_driver() -> None:
     """Select the Ascend NPU Triton driver when transfer_to_npu shims torch.cuda."""
-    if _triton_driver is None or _triton_driver._active is not None:
+    if _triton_driver is None:
+        return
+    # Upstream Triton keeps the selected driver in ``_active`` (``None`` until one is chosen). triton-ascend 3.2.x
+    # has no ``_active``: its ``active`` is bound to a lazy default in ``__init__``, so a driver is already selected
+    # there. Reading ``active`` on the newer layouts would itself run the default selection that this helper exists
+    # to bypass, so it is only read where ``_active`` is absent.
+    if hasattr(_triton_driver, "_active"):
+        already_selected = _triton_driver._active is not None
+    else:
+        already_selected = getattr(_triton_driver, "active", None) is not None
+    if already_selected:
         return
     try:
         from triton.backends import backends
