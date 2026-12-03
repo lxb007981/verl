@@ -43,7 +43,7 @@ from sglang.srt.managers.io_struct import (
 from sglang.srt.managers.tokenizer_manager import ServerStatus
 
 from verl.plugin.platform import get_platform
-from verl.utils.distributed.device import get_visible_devices_keyword
+from verl.utils.distributed.device import get_visible_devices_keyword, is_npu_available
 from verl.utils.distributed.net_utils import get_free_port, is_valid_ipv6_address
 from verl.utils.logger.tracking import RLInsightLogger
 from verl.utils.misc.config import omega_conf_to_dataclass
@@ -439,6 +439,16 @@ class SGLangHttpServer:
         # https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/entrypoints/http_server.py
         apply_sglang_envs_patch()
         os.environ["SGLANG_BLOCK_NONZERO_RANK_CHILDREN"] = "0"
+        if is_npu_available:
+            # An unset `device` is inferred from torch.cuda.is_available(), which torch_npu's
+            # transfer_to_npu shim answers True: every scheduler then takes the CUDA path in
+            # load_model() and dies on torch.cuda.get_device_capability(). SGLang's NPU backend init
+            # imports the shim and re-mocks is_available to False. The schedulers run it when they
+            # import model_runner; this process does not import model_runner, so anything that
+            # imports the shim first (MindSpeed, through verl.workers.engine) wins.
+            from sglang.srt.hardware_backend.npu.utils import init_npu_backend
+
+            init_npu_backend()
         server_args = ServerArgs(**args)
         self.tokenizer_manager, self.template_manager, self.scheduler_info, *_ = Engine._launch_subprocesses(
             server_args=server_args,
