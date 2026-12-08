@@ -3,10 +3,17 @@ set -x
 # Project Configuration
 
 # This is a temporary fix for https://github.com/sgl-project/sglang/issues/26032
+# It fits the SGLang v0.5.10 layout of the file only. SGLang v0.5.20 (the CANN 9.1.0 image) no longer
+# has the block, and there the comment-out by line number hits the signature of
+# `_bf16_gemm_dispatch_impl` and breaks `import sglang` with "SyntaxError: unmatched ')'".
 FILE="/sglang/python/sglang/srt/layers/quantization/unquant.py"
-sed -i '314,318s/^/        # /' "$FILE"
-sed -i 's/weight=\[layer\.w13_weight\]/weight=[layer.w13_weight.transpose(1, 2)]/' "$FILE"
-sed -i 's/weight=\[layer\.w2_weight\]/weight=[layer.w2_weight.transpose(1, 2)]/' "$FILE"
+if grep -q 'weight\.data = npu_format_cast(weight\.data)' "$FILE"; then
+    sed -i '/^        if _is_npu:$/,/weight\.data = npu_format_cast(weight\.data)/s/^/        # /' "$FILE"
+    sed -i 's/weight=\[layer\.w13_weight\]/weight=[layer.w13_weight.transpose(1, 2)]/' "$FILE"
+    sed -i 's/weight=\[layer\.w2_weight\]/weight=[layer.w2_weight.transpose(1, 2)]/' "$FILE"
+else
+    echo "SGLang issue 26032 workaround does not apply: NPU MoE weight block not found in $FILE"
+fi
 
 project_name='GRPO-Qwen3-30b-A3B'
 exp_name='GRPO-Qwen3-30B-Megatron-SGLang-NPU'
