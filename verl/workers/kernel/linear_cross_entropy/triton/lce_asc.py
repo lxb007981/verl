@@ -231,6 +231,33 @@ def efficient_entropy_kernel_general_mainloop(
             logits = tl.math.tanh(logits * inv_softcap) * (softcap * rcp_temperature)
         else:
             logits = logits * rcp_temperature
+        # Extract the target logits first so that `logits` is no longer live across the softmax
+        # statistics below. After #9106 put this block after them, the kernel exceeded the 192 KB
+        # UB of Ascend 910_9362 ("ub overflow, requires 2129920 bits while 1572864 bits available").
+        tile_valid_n = tl.minimum(BLOCK_SIZE_N, vocab_size - tile_n_start)
+        for q_start in range(0, topk, BLOCK_SIZE_Q):
+            offs_q = q_start + offs_q_base
+            mask_q = mask_m[:, None] & (offs_q[None, :] < topk)
+            lbl = tl.load(
+                local_labels_ptr + offs_m_i64[:, None] * stride_labels_m + offs_q[None, :] * stride_labels_k,
+                mask=mask_q,
+                other=-1,
+            )
+            local_col = lbl - tile_n_start
+            owned = mask_q & (local_col >= 0) & (local_col < tile_valid_n)
+            safe_col = tl.where(owned, local_col, 0)
+            if BLOCK_SIZE_Q == 1:
+                # One query per row: equal to tl.gather(logits, safe_col, axis=1) (adding zeros is
+                # exact), without a gather over the (M, N) tile.
+                selected = tl.sum(tl.where(offs_bn[None, :] == safe_col, logits, 0.0), axis=1)[:, None]
+            else:
+                selected = tl.gather(logits, safe_col, axis=1)
+            tl.store(
+                target_logits_ptr + offs_m_i64[:, None] * stride_target_m + offs_q[None, :] * stride_target_k,
+                selected,
+                mask=owned,
+            )
+
         logits_for_lse = tl.where(mask_n[None, :], logits, -float("inf"))
         _max = tl.max(logits_for_lse, axis=1)
         exp_logits = tl.exp(logits_for_lse - _max[:, None])
@@ -245,25 +272,6 @@ def efficient_entropy_kernel_general_mainloop(
             _entropy_b,
             mask=out_mask,
         )
-
-        tile_valid_n = tl.minimum(BLOCK_SIZE_N, vocab_size - tile_n_start)
-        for q_start in range(0, topk, BLOCK_SIZE_Q):
-            offs_q = q_start + offs_q_base
-            mask_q = mask_m[:, None] & (offs_q[None, :] < topk)
-            lbl = tl.load(
-                local_labels_ptr + offs_m_i64[:, None] * stride_labels_m + offs_q[None, :] * stride_labels_k,
-                mask=mask_q,
-                other=-1,
-            )
-            local_col = lbl - tile_n_start
-            owned = mask_q & (local_col >= 0) & (local_col < tile_valid_n)
-            safe_col = tl.where(owned, local_col, 0)
-            selected = tl.gather(logits, safe_col, axis=1)
-            tl.store(
-                target_logits_ptr + offs_m_i64[:, None] * stride_target_m + offs_q[None, :] * stride_target_k,
-                selected,
-                mask=owned,
-            )
 
 
 @triton.jit
