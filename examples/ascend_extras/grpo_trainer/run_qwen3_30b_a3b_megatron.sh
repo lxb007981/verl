@@ -173,7 +173,6 @@ ROLLOUT_CONFIG=(
     actor_rollout_ref.rollout.tensor_model_parallel_size=${gen_tp}
     actor_rollout_ref.rollout.data_parallel_size=${gen_dp}
     actor_rollout_ref.rollout.expert_parallel_size=${gen_ep}
-    +actor_rollout_ref.rollout.engine_kwargs.sglang.enable_dp_attention=False
     # Performance Optimization
     +actor_rollout_ref.rollout.engine_kwargs.sglang.chunked_prefill_size=-1
     actor_rollout_ref.rollout.enforce_eager=False
