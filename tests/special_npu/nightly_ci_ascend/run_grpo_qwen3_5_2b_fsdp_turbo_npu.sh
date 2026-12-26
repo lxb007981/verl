@@ -41,12 +41,14 @@ REF_TURBO="actor_rollout_ref.ref.fsdp_config.turbo_config"
 
 MODEL_NAME="qwen3_5"
 
+# Qwen3.5-2B sets tie_word_embeddings, so lm_head.weight is
+# model.language_model.embed_tokens.weight. Leave both out of the plan: they then
+# stay in the root FSDP unit. Listing them makes two units manage one parameter,
+# which torch >= 2.12 rejects at the first forward.
 FSDP_APPLY_MODULES='{model.visual.blocks.\{*\}:{},'\
 'model.visual.patch_embed:{},'\
 'model.visual.pos_embed:{},'\
-'model.language_model.embed_tokens:{},'\
-'model.language_model.layers.\{*\}:{},'\
-'lm_head:{}}'
+'model.language_model.layers.\{*\}:{}}'
 
 HOOK_MODULES="['model.language_model.layers.{*}']"
 RECOMPUTE_PLAN="['model.language_model.layers.{*}','model.visual.blocks.{*}']"
